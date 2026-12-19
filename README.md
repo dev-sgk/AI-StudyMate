@@ -9,7 +9,7 @@ AI StudyMate transforms uploaded study PDFs into an interactive learning experie
 
 ---
 
-## 📌 Overview
+## Overview
 
 Students often study using PDF textbooks, lecture notes, and presentations. However, these documents are passive learning resources that do not provide interactive explanations, personalized practice, or performance tracking.
 
