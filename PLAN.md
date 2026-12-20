@@ -11,7 +11,7 @@
 
 | Phase | Dates | Scope | Milestone / Exit Criteria |
 |---|---|---|---|
-| **Phase 0: Planning & Setup** | Dec 20 (Today) | Architecture, folder layout, schemas, `PLAN.md`, `.env.example`, `requirements.txt` | Clean repo structure and agreed design |
+| **Phase 0: Planning & Setup** | Dec 20 (Today) | Architecture, folder layout, schemas, `PLAN.md`, `requirements.txt` | Clean repo structure and agreed design |
 | **Phase 1: Frontend (UI Shell)** | Dec 20 (Today) | Streamlit multi-view UI with obsidian + acid lime theme and clean empty states (no demo data) | Runnable `streamlit run app.py` ready for real backend wiring |
 | **Phase 2: PDF Ingestion & Chunking** | Dec 22 – Dec 25 | PyMuPDF extraction, text cleaning, sentence-aware chunking (`~150–180` words, `15%` overlap, `≤ 256` tokens), `page_start`/`page_end`, duplicate hash check, scanned-PDF warning | Upload real PDFs and inspect extracted chunks & token counts |
 | **Phase 3: Embeddings & Vector Store** | Dec 26 – Dec 29 | Local `all-MiniLM-L6-v2` embeddings, ChromaDB `PersistentClient` (cosine), `top-k` + similarity threshold, document filter, delete cleanup | Real semantic search returning scored chunks with metadata |
@@ -43,7 +43,6 @@ AI-StudyMate/
 │   └── database.py          # Phase 6: SQLite schema, CRUD, weak-topic analytics
 ├── tests/                   # Phase 7: Automated unit & grounding evaluation scripts
 ├── data/                    # Git-ignored runtime folder (uploads/, chroma_db/, studymate.db)
-├── .env.example             # Safe template for GEMINI_API_KEY
 ├── requirements.txt         # Phase-grouped dependencies
 ├── PLAN.md                  # This roadmap
 ├── README.md
@@ -91,7 +90,7 @@ A topic is flagged as a **Weak Area** when:
 
 ## Today's Deliverable Checklist (Dec 20, 2026)
 
-- [x] Phase 0: `PLAN.md`, `.env.example`, `requirements.txt`
+- [x] Phase 0: `PLAN.md`, `requirements.txt`
 - [x] Phase 1: Modular Streamlit UI (`app.py`, `ui/`, `assets/`) — real data / clean empty states only
 - [ ] Review UI layout locally (`streamlit run app.py`)
 - [ ] Commit Phase 0 + Phase 1 milestone before starting Phase 2 on Dec 22
