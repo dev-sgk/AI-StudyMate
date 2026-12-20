@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# AI StudyMate local runtime data
+chroma_db/
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+data/
+

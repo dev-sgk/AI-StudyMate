@@ -1,11 +1,12 @@
-# AI StudyMate 📚
+# AI StudyMate
 
 ### AI-Powered Document Q&A and Learning Companion
 
-AI StudyMate transforms uploaded study PDFs into an interactive learning experience. Students can ask questions, understand difficult concepts, generate quizzes and flashcards, and track their learning progress — all powered by AI and grounded in their own study materials.
+AI StudyMate transforms uploaded study PDFs into an interactive learning experience. Students can ask questions, understand difficult concepts, generate quizzes and flashcards, and track their learning progress — all powered by **Google Gemini** and grounded in their own study materials.
 
 **Developed for:** DevNest.code GEN AI Internship  
-**First Review:** December 19, 2026
+**First Review:** December 19, 2026  
+**Status:** Phase 1 — Planning & Streamlit Frontend Shell (no demo data; see [PLAN.md](PLAN.md) for the Dec 20 – Jan 13 roadmap)
 
 ---
 
@@ -17,58 +18,52 @@ Students often study using PDF textbooks, lecture notes, and presentations. Howe
 
 The application allows students to:
 
-- Ask questions and receive answers based strictly on uploaded documents.
-- Get accurate answers with source file names and page number citations.
-- Understand complex concepts through simple explanations and examples.
-- Generate topic-wise summaries and revision notes.
+- Ask questions and receive answers based strictly on their uploaded PDFs.
+- Get accurate answers with source file names and PDF page number(s).
+- Understand complex concepts through simple explanations and topic-wise summaries.
+- Generate concise revision notes and flashcards for quick review.
 - Practise using AI-generated MCQs and short-answer questions.
-- Create flashcards for effective revision.
 - Track quiz performance and identify weak topics.
+
+---
 
 ## Features
 
 ### 1. PDF Document Processing
-- Upload PDF textbooks, notes, and study materials.
-- Extract text using PyMuPDF.
-- Preserve page numbers and document metadata.
-- Split extracted text into meaningful chunks.
-- Generate embeddings for semantic search.
+- Upload one or more PDF textbooks, notes, and study materials.
+- Extract text using PyMuPDF (`pymupdf` / `fitz`), preserving exact PDF page numbers and file metadata.
+- Split text using sentence-aware overlapping chunks (`~150–180 words`, ~`200–240 tokens`, `15%` overlap) so every chunk fits within `all-MiniLM-L6-v2`'s 256-token limit without truncation.
+- Track `page_start` and `page_end` for chunks that cross page boundaries.
+- Generate local vector embeddings and prevent duplicate ingestion via document hashes/IDs.
 
 ### 2. Source-Backed Question Answering
-- Ask questions directly from uploaded PDFs.
-- Retrieve relevant document passages using vector similarity search.
-- Generate context-aware answers using an LLM.
-- Display source file names and exact page numbers.
-- Avoid unsupported or fabricated answers.
+- Ask questions directly across uploaded PDFs (with optional single-document filtering).
+- Retrieve relevant passages using vector similarity search (`top-k` + relevance threshold).
+- Generate context-aware answers using the **Gemini API**.
+- Display source file names and exact PDF page number(s) mapped in code from retrieved chunk metadata.
+- Refuse unsupported questions instead of guessing.
 
 ### 3. AI Explanations and Summaries
 - Explain difficult concepts in simple language.
-- Generate topic-wise summaries.
-- Provide practical examples.
-- Create concise revision notes.
+- Generate topic-wise summaries and concise revision notes using broad chunk coverage (map-reduce / selected page range) rather than a single narrow `top-k` search.
+- Label any illustrative analogies that go beyond the source PDF so grounded facts stay clearly separated.
 
 ### 4. AI Quizzes and Flashcards
-- Generate multiple-choice questions (MCQs).
-- Generate short-answer questions.
-- Provide correct answers with explanations.
-- Create flashcards for quick revision.
-- Support interactive learning and self-assessment.
+- Generate multiple-choice questions (MCQs) and short-answer questions as validated JSON (with answers, explanations, and topic tags).
+- Generate revision flashcards from uploaded documents.
+- Sample across document sections/topics to avoid repeating the same narrow passage.
 
 ### 5. Learning Progress Tracking
-- Store quiz scores using SQLite.
-- Track quiz performance over time.
-- Identify incorrectly answered questions.
-- Map mistakes to relevant topics.
+- Store quiz attempts, scores, topics, and wrong answers in SQLite.
+- Map mistakes to topics and track improvement over multiple attempts.
 - Highlight weak areas that require additional revision.
 
-### 6. Grounded AI Responses
-All generated answers must be based on the uploaded study materials.
+### 6. Grounded AI Responses (Strict Rule)
+All document-based answers must come only from the uploaded PDFs.
 
-If the required information is not available in the retrieved document content, the application responds:
+If the retrieved context does not contain the required information (or similarity falls below the relevance threshold), the application responds:
 
 > This information is not available in the uploaded document.
-
-This helps minimize hallucinations and keeps the learning experience reliable.
 
 ---
 
@@ -76,127 +71,66 @@ This helps minimize hallucinations and keeps the learning experience reliable.
 
 | Technology | Purpose | Reason for Choice |
 |---|---|---|
-| Python | Core programming language | Extensive AI and ML ecosystem |
-| Streamlit | Web application interface | Simple and fast development |
-| Gemini / OpenAI API | AI-powered generation | Answers, explanations, summaries, and quizzes |
-| Sentence Transformers | Text embeddings | Free local embedding generation |
-| all-MiniLM-L6-v2 | Embedding model | Good balance between speed and quality |
-| ChromaDB | Vector database | Persistent vector storage and similarity search |
-| PyMuPDF | PDF processing | Fast extraction with page-level information |
-| SQLite | Progress database | Lightweight database with no additional server |
-| python-dotenv | Environment configuration | Secure API key management |
+| Python (3.10–3.12) | Core programming language | Extensive AI and ML ecosystem with broad package compatibility |
+| Streamlit | Web application interface | Fast development of interactive data/AI apps |
+| Gemini API (`google-genai`) | AI generation (default: `gemini-2.5-flash`, configurable) | Strong instruction-following and reliable structured JSON output |
+| Sentence Transformers (`all-MiniLM-L6-v2`) | Local text embeddings | Free, runs locally, strong speed-to-quality ratio (256-token max length) |
+| ChromaDB | Vector database | Persistent local storage (`PersistentClient`), cosine similarity, metadata filtering |
+| PyMuPDF (`pymupdf`) | PDF text extraction | Fast extraction that preserves exact PDF page numbers for citations |
+| SQLite | Progress database | Built into Python, zero setup, persistent local storage |
+| python-dotenv + `.gitignore` | Environment & secret safety | Keeps `GEMINI_API_KEY` and local data out of Git |
 
 ---
 
-##  System Architecture
+## System Architecture
 
-The application follows a Retrieval-Augmented Generation (RAG) architecture.
+![AI StudyMate Architecture Diagram](Architecture%20Diagram.png)
+
+The application separates **PDF ingestion** from **interactive Q&A, learning tools, and progress tracking**:
 
 ```text
-                  ┌──────────────────────┐
-                  │   Streamlit UI       │
-                  │  (User Interface)    │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │    PDF Upload        │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │ PDF Text Extraction  │
-                  │      PyMuPDF         │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │   Text Chunking      │
-                  │  ~500 words/chunk    │
-                  │  15% overlap         │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │ Embedding Generation │
-                  │ Sentence Transformers│
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │     ChromaDB         │
-                  │   Vector Storage     │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │   User Question      │
-                  │   Similarity Search  │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │ Relevant Context     │
-                  │   Retrieval (Top-K)  │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │      LLM API         │
-                  │ Grounded Generation  │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │ Answer + Citations   │
-                  │    File and Page     │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │ Learning Features    │
-                  │ Summaries / Quizzes  │
-                  │ Flashcards           │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │ SQLite Progress DB   │
-                  │ Scores / Weak Topics │
-                  └──────────────────────┘
+1. Ingestion Flow
+   Streamlit UI --(PDF file)--> PyMuPDF Extraction --(text + page no.)-->
+   Chunking (~150-180 words, 15% overlap, file/page metadata) --(chunks)-->
+   Embeddings (all-MiniLM-L6-v2) --(vectors + text + metadata)--> ChromaDB
+
+2. Query, Learning & Progress Flow
+   Streamlit UI --(question)--> Retrieval (similarity search + threshold)
+                                  ^
+                                  | top-k chunks
+                               ChromaDB
+   Retrieval --(retrieved chunks)--> Gemini API --(answer + verified citations)--> Streamlit UI
+   Retrieval --(chunks / page range)--> Learning Features <--> Gemini API
+                                        (summaries, quizzes, flashcards)
+   Streamlit UI --(quiz scores & mistakes)--> SQLite Progress DB
+   SQLite Progress DB --(weak-topic report)--> Streamlit UI
 ```
 
 ### Grounding Strategy
 
-AI StudyMate uses Retrieval-Augmented Generation (RAG) to ensure that responses are supported by the uploaded documents.
-
-The process:
-
-1. Convert the user's question into an embedding.
-2. Search ChromaDB for the most relevant document chunks.
-3. Retrieve the top-K matching passages.
-4. Pass the retrieved context to the LLM.
-5. Generate an answer using only the provided context.
-6. Display the answer with supporting file and page citations.
-
-**Important:** The LLM is instructed not to use external knowledge when answering document-based questions. If the retrieved context does not contain the required information, it must clearly state that the information is unavailable.
+1. Embed the student's question with the same `all-MiniLM-L6-v2` model.
+2. Search ChromaDB for the `top-k` most similar chunks (cosine similarity).
+3. Filter out weak matches using a similarity threshold; if none qualify, refuse immediately without guessing.
+4. Pass only the retrieved chunks (tagged `[S1]`, `[S2]`, ...) and the user's question to **Gemini** with low temperature (`0.0–0.2`) and strict grounding instructions.
+5. Resolve cited chunk IDs back to ChromaDB metadata (`file_name`, `page_start`/`page_end`) in Python so page numbers cannot be hallucinated.
+6. If the context does not contain the answer, respond: *"This information is not available in the uploaded document."*
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
-Follow these steps to run AI StudyMate locally.
+> **Note:** Phase 1 UI is ready to run (`app.py`, `ui/`, `assets/`) with clean empty states and real PDF metadata uploads only — no demo or placeholder records. Backend modules (PyMuPDF, ChromaDB, Gemini API, SQLite) will be wired incrementally following [PLAN.md](PLAN.md).
 
 ### Prerequisites
 
-- Python 3.10 or higher
+- Python 3.10–3.12
 - Git
-- Gemini API key or OpenAI API key
+- Google Gemini API key
 
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/cybermonkstudioz/AI-StudyMate.git
+git clone https://github.com/dev-sgk/AI-StudyMate.git
 ```
 
 ### 2. Navigate to the Project Directory
@@ -213,16 +147,10 @@ pip install -r requirements.txt
 
 ### 4. Configure Environment Variables
 
-Create a `.env` file in the project root directory.
+Create a `.env` file in the project root directory (never commit it):
 
 ```env
-GEMINI_API_KEY=your_api_key_here
-```
-
-Or, if using OpenAI:
-
-```env
-OPENAI_API_KEY=your_api_key_here
+GEMINI_API_KEY=your_gemini_api_key_here
 ```
 
 ### 5. Run the Application
@@ -239,83 +167,88 @@ http://localhost:8501
 
 ---
 
-##  Testing Plan
+## Data & Testing Plan
 
-The following tests will be performed to evaluate application reliability and functionality.
+### Sample Study Materials
+2–3 core PDFs covering both long documents and short notes:
+- A textbook / NCERT chapter
+- Lecture notes
+- A Wikipedia "Download as PDF" export (also tests noisy layout/references cleanup)
+
+Plus targeted edge-case checks (multi-PDF queries, scanned/image-only PDF warning).
+
+### Testing Checks
 
 | Test Case | Testing Method | Success Criteria |
 |---|---|---|
-| Answer Accuracy | Ask 20 questions with known answers from test PDFs | At least 90% correct |
-| Page Citations | Manually verify cited pages | Every cited page supports its answer |
-| Response Grounding | Ask questions unrelated to uploaded documents | Application clearly states that information is unavailable |
-| Quiz Quality | Manually review generated questions | Questions are relevant, accurate, and clearly explained |
-| Progress Tracking | Complete quizzes with intentional mistakes | Scores and mistakes are correctly recorded |
-| PDF Processing | Upload multiple test PDFs | Text and page numbers are extracted correctly |
+| PDF Processing | Upload multiple test PDFs (short & long) | Text and PDF page numbers extracted accurately; duplicate uploads handled |
+| Chunking Quality | Inspect sample chunks and token lengths | All chunks fit within 256 tokens; overlap preserves sentence context |
+| Answer Accuracy | Ask 20 known-answer questions across test PDFs (factual, conceptual, multi-page) | At least 90% correct |
+| Page Citations | Manually verify cited PDF pages for every answer | Cited page(s) contain supporting evidence |
+| Response Grounding | Ask off-topic and adjacent-topic unsupported questions + verify valid questions aren't falsely refused | Unsupported questions return `"This information is not available in the uploaded document."` |
+| Summaries & Explanations | Manually review topic summaries, revision notes, and simple explanations | Covers key concepts accurately without hallucinated facts |
+| Quiz & Flashcard Quality | Review generated MCQs, short answers, and flashcards | Valid JSON, unambiguous options, grounded answers, clear explanations |
+| Progress Tracking | Complete multiple quizzes with intentional mistakes and restart the app | Scores persist in SQLite; mistakes map to topics; weak areas update accurately |
 
 ---
 
-##  Security
+## Known Risks & Mitigations
 
-Security and API key protection are important parts of the project.
-
-- Store API keys in a `.env` file.
-- Exclude `.env` from Git using `.gitignore`.
-- Never commit API keys or sensitive credentials.
-- Use environment variables to access API credentials.
-- Avoid exposing sensitive information in application logs.
-
-Example `.gitignore`:
-
-```gitignore
-.env
-__pycache__/
-*.py[cod]
-venv/
-.venv/
-chroma_db/
-*.db
-.streamlit/secrets.toml
-```
+| Risk | Mitigation |
+|---|---|
+| Hallucination / unsupported answers | Strict grounding prompt + similarity threshold + low temperature (`0.0–0.2`) |
+| Wrong page numbers | Code-resolved `[S#]` chunk citations mapped to `file_name`, `page_start`/`page_end` (labelled as PDF page numbers) |
+| Chunk truncation in `all-MiniLM-L6-v2` | Keep chunks at `~150–180` words (`≤ 256` tokens) or upgrade to a 512+-token embedding model |
+| Incomplete summaries from narrow `top-k` retrieval | Use full-chunk / map-reduce or page-range summarization instead of Q&A retrieval |
+| Poor retrieval quality | Use cosine similarity, tune chunk size/overlap/`top-k`, and filter by PDF when needed |
+| Gemini API limits / malformed JSON | Pydantic/JSON schema validation, retry logic, and graceful rate-limit error messages |
+| Scanned / image-only or formula-heavy PDFs | Detect empty/low-text pages and warn the user (OCR out of v1 scope) |
+| Duplicate uploads or stale vectors | Deduplicate by file hash and delete old chunks cleanly when a PDF is removed |
 
 ---
 
-## 🎯 Project Goals
+## Security
 
-The main goal of AI StudyMate is to make self-learning more interactive, accessible, and effective.
+- Store `GEMINI_API_KEY` in a `.env` file (or `.streamlit/secrets.toml` if deployed).
+- Exclude secrets and local runtime data (`chroma_db/`, `*.db`, `*.sqlite*`, `uploads/`, `data/`) via `.gitignore`.
+- Never commit API keys, local databases, or uploaded student PDFs.
+- Avoid logging API keys or raw sensitive document contents.
 
-By combining document retrieval, generative AI, and learning analytics, the project aims to provide students with a personalized study environment where they can:
+---
+
+## Project Goals
+
+The main goal of AI StudyMate is to make self-learning more interactive, accessible, and effective by helping students:
 
 - Learn concepts at their own pace.
-- Get answers directly from their study materials.
+- Get answers grounded directly in their study materials.
 - Practise and evaluate their understanding.
-- Identify knowledge gaps.
-- Improve their academic preparation.
+- Identify knowledge gaps and revise weak topics.
 
 ---
 
-##  Future Improvements
-
-Potential enhancements include:
+## Future Improvements
 
 - Support for DOCX and PPTX document uploads.
-- Multi-language document understanding.
+- OCR support for scanned/image-only PDFs.
+- Multi-language document understanding and multilingual embeddings.
+- Spaced-repetition scheduling for flashcards.
 - Voice-based question answering.
-- Personalized learning recommendations.
-- Advanced analytics and performance dashboards.
 - Exportable notes and quiz reports.
 - Support for multiple subjects and document collections.
 
 ---
 
-##  Project Information
+## Project Information
 
 **Project Name:** AI StudyMate  
 **Project Type:** Generative AI / RAG-Based Learning Application  
+**LLM Provider:** Google Gemini (`google-genai`)  
 **Internship:** DevNest.code GEN AI Internship  
-**First Review Date:** December 19, 2026
+**First Review Date:** December 19, 2026  
 
 **GitHub Repository:**  
-https://github.com/cybermonkstudioz/AI-StudyMate
+https://github.com/dev-sgk/AI-StudyMate
 
 ---
 
@@ -327,4 +260,4 @@ License information will be added when finalized.
 
 ---
 
- **AI StudyMate — Learn Smarter, Practice Better, and Grow with AI!**
+**AI StudyMate — Learn Smarter, Practise Better, and Grow with AI!**
