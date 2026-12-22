@@ -1,8 +1,8 @@
 # Phase 1: Frontend (Streamlit UI) — install this first to run the UI shell
 streamlit>=1.49.0
 
-# Phase 2: PDF Ingestion & Chunking (uncomment when starting Phase 2)
-# pymupdf>=1.24.0
+# Phase 2: PDF Ingestion & Chunking
+pymupdf>=1.24.0
 
 # Phase 3: Local Embeddings & Vector Storage (uncomment when starting Phase 3)
 # sentence-transformers>=3.0.0

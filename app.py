@@ -28,6 +28,8 @@ def init_session_state() -> None:
     """Initialize empty real-only session containers (no demo data)."""
     if "documents" not in st.session_state:
         st.session_state.documents = []
+    if "chunks_by_doc" not in st.session_state:
+        st.session_state.chunks_by_doc = {}
     if "chat_history" not in st.session_state:
         st.session_state.chat_history = []
     if "quiz_results" not in st.session_state:
@@ -42,6 +44,8 @@ def init_session_state() -> None:
         st.session_state.nav_page = "Overview"
     if "library_notices" not in st.session_state:
         st.session_state.library_notices = []
+    if "uploader_nonce" not in st.session_state:
+        st.session_state.uploader_nonce = 0
 
 
 def main() -> None:

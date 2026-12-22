@@ -7,11 +7,16 @@ user-uploaded/session records or clean empty states until backend phases
 
 from collections import defaultdict
 from datetime import date
-import hashlib
 import html
 
 import streamlit as st
 
+from core.pdf_processor import (
+    PDFProcessingError,
+    compute_file_hash,
+    delete_saved_pdf,
+    process_pdf,
+)
 from ui.styles import (
     SVG_ARROW_DOWN_DARK,
     SVG_ARROW_LONG_WHITE,
@@ -29,8 +34,6 @@ from ui.styles import (
     render_phase_note,
     render_pill,
 )
-
-REFUSAL_MESSAGE = "This information is not available in the uploaded document."
 
 
 def _go_to(page_name: str) -> None:
@@ -124,7 +127,7 @@ def render_home_view() -> None:
                 <div class="sm-mascot-wrap">{cheer_img}</div>
                 <div class="sm-bento-footer">
                     <span class="sm-card-footer" style="margin:0;">pdf → ask → learn → ace</span>
-                    <span class="sm-pill sm-pill-lime" style="margin:0;">PHASE 1</span>
+                    <span class="sm-pill sm-pill-lime" style="margin:0;">GEMINI AI</span>
                 </div>
             </div>
             """
@@ -196,18 +199,13 @@ def render_home_view() -> None:
 
 
 def render_library_view() -> None:
-    """View 1: PDF Upload & Document Library (wired to PyMuPDF + ChromaDB in Phases 2–3)."""
+    """View 1: Clean student-facing PDF Upload & Library."""
     render_page_hero(
-        "BACKEND IN PHASES 2–3",
+        "STUDY LIBRARY",
         "Upload &",
         "Library",
-        "Manage the study PDFs powering your grounded Q&A, summaries, quizzes, and flashcards.",
-        badge="No Fake Data • Real Uploads Only",
+        "Add your PDF textbooks, lecture notes, or slides to start asking questions and revising.",
         mascot_file="mascot_cheer.png",
-    )
-    render_phase_note(
-        "Uploaded PDFs are hashed and listed with real file metadata only. Text extraction "
-        "(PyMuPDF), chunking (≤ 256 tokens), and ChromaDB indexing connect in Phases 2–3."
     )
 
     # Surface any upload validation/status messages from the previous rerun
@@ -224,41 +222,59 @@ def render_library_view() -> None:
         "Drop study PDF(s) here",
         type=["pdf"],
         accept_multiple_files=True,
-        help="Supported in v1: born-digital text PDFs. Scanned PDFs will show a warning in Phase 2.",
+        key=f"pdf_uploader_{st.session_state.get('uploader_nonce', 0)}",
+        help="Upload digital PDF textbooks, notes, or slides (up to 50 MB each).",
     )
     if uploaded_files:
-        if st.button("Add Selected PDF(s)", type="primary"):
-            existing_hashes = {d["file_hash"] for d in st.session_state.documents}
+        if st.button("Add PDF(s)", type="primary"):
+            existing_ids = {d["doc_id"] for d in st.session_state.documents}
             notices: list[tuple[str, str]] = []
             added = 0
-            for uf in uploaded_files:
-                raw_bytes = uf.getvalue()
-                if not raw_bytes:
-                    notices.append(("error", f"Skipped empty file: {uf.name}"))
-                    continue
-                if raw_bytes[:5] != b"%PDF-":
-                    notices.append(("error", f"Skipped invalid PDF (missing %PDF- header): {uf.name}"))
-                    continue
-                file_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
-                if file_hash in existing_hashes:
-                    notices.append(("warning", f"Duplicate skipped (SHA-256 match): {uf.name}"))
-                    continue
-                st.session_state.documents.append(
-                    {
-                        "doc_id": file_hash,
-                        "file_hash": file_hash,
-                        "file_name": uf.name,
-                        "size_label": _format_size(len(raw_bytes)),
-                        "pages": None,
-                        "chunks": None,
-                        "uploaded_at": str(date.today()),
-                        "status": "Awaiting Phase 2",
-                    }
-                )
-                existing_hashes.add(file_hash)
-                added += 1
+            with st.spinner("Reading your PDF(s)..."):
+                for uf in uploaded_files:
+                    raw_bytes = uf.getvalue()
+                    if not raw_bytes:
+                        notices.append(("error", f"Skipped empty file: {uf.name}"))
+                        continue
+                    candidate_id = compute_file_hash(raw_bytes)[:12]
+                    if candidate_id in existing_ids:
+                        notices.append(("warning", f"Already in your library: {uf.name}"))
+                        continue
+                    try:
+                        processed = process_pdf(raw_bytes, uf.name)
+                    except PDFProcessingError as exc:
+                        notices.append(("error", str(exc)))
+                        continue
+
+                    status = "Needs Text" if processed.warning else "Ready"
+                    st.session_state.documents.append(
+                        {
+                            "doc_id": processed.doc_id,
+                            "file_hash": processed.file_hash,
+                            "file_name": processed.file_name,
+                            "saved_path": processed.saved_path,
+                            "size_label": _format_size(processed.file_size_bytes),
+                            "pages": processed.page_count,
+                            "chunks": len(processed.chunks),
+                            "total_words": processed.total_words,
+                            "max_chunk_tokens": processed.max_chunk_tokens,
+                            "low_text_pages": processed.low_text_pages,
+                            "warning": processed.warning,
+                            "uploaded_at": str(date.today()),
+                            "status": status,
+                        }
+                    )
+                    st.session_state.chunks_by_doc[processed.doc_id] = processed.chunks
+                    existing_ids.add(processed.doc_id)
+                    added += 1
+                    if processed.warning:
+                        notices.append(("warning", f"{processed.file_name}: {processed.warning}"))
+
             if added:
-                notices.insert(0, ("success", f"Added {added} PDF(s) with real file metadata."))
+                label = "PDF" if added == 1 else "PDFs"
+                notices.insert(0, ("success", f"Added {added} {label} to your library."))
+                # Reset the dropzone cleanly so freshly added files don't stay queued
+                st.session_state.uploader_nonce = st.session_state.get("uploader_nonce", 0) + 1
             st.session_state.library_notices = notices
             st.rerun()
 
@@ -268,53 +284,53 @@ def render_library_view() -> None:
         render_empty_state(
             "EMPTY LIBRARY",
             "No PDFs uploaded yet",
-            "Drop one or more PDF textbooks, lecture notes, or slides above to add them to your library.",
+            "Drop one or more PDF textbooks, lecture notes, or slides above to get started.",
             mascot_file="mascot_cheer.png",
         )
         return
 
     for doc in docs:
         with st.container(border=True):
-            col1, col2, col3, col4 = st.columns([4.2, 1.3, 1.2, 1.5])
+            col1, col2, col3, col4 = st.columns([4.4, 1.1, 1.2, 1.5])
             with col1:
                 render_html(f"<strong>{html.escape(doc['file_name'])}</strong>")
-                render_html(
-                    render_pill(f"SHA {doc['doc_id']}", "dark")
-                    + render_pill(doc["uploaded_at"], "dark")
-                )
+                render_html(render_pill(doc["uploaded_at"], "dark"))
             with col2:
+                st.caption("PAGES")
+                pages_txt = str(doc["pages"]) if doc["pages"] is not None else "—"
+                st.markdown(f"**{pages_txt}**")
+            with col3:
                 st.caption("SIZE")
                 st.markdown(f"**{doc['size_label']}**")
-            with col3:
-                st.caption("PAGES / CHUNKS")
-                pages_txt = str(doc["pages"]) if doc["pages"] is not None else "—"
-                chunks_txt = str(doc["chunks"]) if doc["chunks"] is not None else "—"
-                st.markdown(f"**{pages_txt} / {chunks_txt}**")
             with col4:
-                variant = "lime" if doc["status"] == "Indexed" else "warn"
+                variant = "lime" if doc["status"] in {"Ready", "Indexed"} else "warn"
                 render_html(render_pill(doc["status"], variant))
                 if st.button("Remove", key=f"del_{doc['doc_id']}"):
+                    delete_saved_pdf(doc.get("saved_path"))
+                    st.session_state.chunks_by_doc.pop(doc["doc_id"], None)
                     st.session_state.documents = [
                         d for d in st.session_state.documents if d["doc_id"] != doc["doc_id"]
                     ]
                     st.rerun()
 
+            if doc.get("warning"):
+                st.warning(doc["warning"])
+
 
 def render_qa_view() -> None:
-    """View 2: Source-Backed Q&A (wired to ChromaDB + Gemini in Phases 3–4)."""
+    """View 2: Source-backed Q&A."""
     render_page_hero(
-        "GEMINI RAG IN PHASE 4",
+        "SOURCE-BACKED Q&A",
         "Ask",
         "StudyMate",
         "Every answer stays grounded in your uploaded PDFs with verified file & page citations.",
-        badge="gemini-2.5-flash • Code-Resolved [S#] Citations",
         mascot_file="mascot_think.png",
     )
 
     docs = st.session_state.documents
     if not docs:
         render_empty_state(
-            "NO SOURCES INDEXED",
+            "NO PDFs YET",
             "Upload a PDF before asking questions",
             "AI StudyMate answers strictly from your uploaded documents and never guesses. "
             "Add your first study PDF in Upload & Library.",
@@ -325,23 +341,11 @@ def render_qa_view() -> None:
         return
 
     render_phase_note(
-        "Gemini Q&A and ChromaDB retrieval connect in Phases 3–4. No canned or fake answers "
-        "will be generated before real document indexing is active."
+        "Your PDFs are ready! AI answers with source citations are being enabled next."
     )
 
     doc_names = ["All uploaded PDFs"] + [d["file_name"] for d in docs]
-    col_scope, col_k = st.columns([3, 1.2])
-    with col_scope:
-        scope = st.selectbox("Search scope", doc_names)
-    with col_k:
-        st.slider(
-            "Top-k chunks",
-            min_value=2,
-            max_value=10,
-            value=5,
-            disabled=True,
-            help="Controls ChromaDB retrieval depth starting Phase 3–4.",
-        )
+    scope = st.selectbox("Search scope", doc_names)
 
     for msg in st.session_state.chat_history:
         with st.chat_message(msg["role"]):
@@ -350,19 +354,18 @@ def render_qa_view() -> None:
                 render_citations(msg["citations"])
 
     st.chat_input(
-        f"Search scope: {scope} — available once Phase 4 (Gemini RAG) is connected...",
+        f"Ask a question within {scope} (coming soon)...",
         disabled=True,
     )
 
 
 def render_learn_view() -> None:
-    """View 3: Explanations, Topic Summaries & Revision Notes (wired in Phase 5)."""
+    """View 3: Explanations, Topic Summaries & Revision Notes."""
     render_page_hero(
-        "GEMINI GENERATION IN PHASE 5",
+        "STUDY GUIDES",
         "Learn",
         "Faster",
         "Simple-language concept explanations, topic-wise summaries, and quick revision notes.",
-        badge="Broad Chunk Coverage • Labelled Analogies",
         mascot_file="mascot_think.png",
     )
 
@@ -371,8 +374,7 @@ def render_learn_view() -> None:
         render_empty_state(
             "NOTHING TO SUMMARIZE YET",
             "Upload a PDF to unlock summaries & notes",
-            "Once your study PDF is indexed and Phase 5 (Gemini generation) is connected, "
-            "topic-wise summaries, simple explanations, and revision notes appear here.",
+            "Add a study PDF first to generate simple explanations, topic summaries, and quick revision notes.",
             mascot_file="mascot_think.png",
         )
         if st.button("Go to Upload & Library →", type="primary"):
@@ -380,8 +382,7 @@ def render_learn_view() -> None:
         return
 
     render_phase_note(
-        "No generated study content yet. Explanations, topic summaries, and revision notes "
-        "will be generated live from your PDF chunks in Phase 5."
+        "AI summaries, explanations, and revision notes are coming soon for your uploaded PDFs."
     )
 
     col_doc, col_level = st.columns([3, 1.5])
@@ -395,33 +396,31 @@ def render_learn_view() -> None:
     )
     with tab_explain:
         render_empty_state(
-            "PHASE 5 • PENDING",
+            "COMING SOON",
             f"Ready for {selected_doc}",
-            f"Grounded explanations ({level}) with separately labelled illustrative analogies "
-            "will be generated here once Gemini is wired.",
+            f"Easy-to-follow explanations ({level}) based directly on your PDF will appear here.",
         )
     with tab_summary:
         render_empty_state(
-            "PHASE 5 • PENDING",
+            "COMING SOON",
             "No summary generated yet",
-            "Summaries will cover all chunks or selected page ranges — not a narrow top-k search.",
+            "Topic-wise summaries covering your uploaded PDF will appear here.",
         )
     with tab_notes:
         render_empty_state(
-            "PHASE 5 • PENDING",
+            "COMING SOON",
             "No revision notes generated yet",
-            "Quick bullet-point revision notes extracted strictly from your PDF will appear here.",
+            "Concise bullet-point revision notes from your PDF will appear here.",
         )
 
 
 def render_practice_view() -> None:
-    """View 4: Quizzes & Flashcards (wired in Phases 5–6)."""
+    """View 4: Quizzes & Flashcards."""
     render_page_hero(
-        "QUIZZES & CARDS IN PHASES 5–6",
+        "ACTIVE RECALL",
         "Practice",
         "Smarter",
-        "Auto-generated MCQs, short-answer prompts, and flip-style revision flashcards.",
-        badge="Pydantic JSON Schema • SQLite Scoring",
+        "Practice with MCQs, short-answer prompts, and flip-style revision flashcards.",
         mascot_file="mascot_cheer.png",
     )
 
@@ -430,8 +429,7 @@ def render_practice_view() -> None:
         render_empty_state(
             "NO QUIZZES OR CARDS YET",
             "Upload a PDF to generate practice sets",
-            "MCQs, short-answer questions, and flashcards are always generated directly from "
-            "your own study PDFs — never hardcoded sample questions.",
+            "MCQs, short-answer questions, and flashcards are created directly from your own study PDFs.",
             mascot_file="mascot_cheer.png",
         )
         if st.button("Go to Upload & Library →", type="primary"):
@@ -439,31 +437,30 @@ def render_practice_view() -> None:
         return
 
     render_phase_note(
-        "Gemini structured-JSON generation (MCQs, short answers, flashcards) connects in Phase 5. "
-        "Submitted scores will persist to SQLite in Phase 6."
+        "Quiz and flashcard generation from your uploaded PDFs is coming soon."
     )
 
     tab_mcq, tab_short, tab_cards = st.tabs(["MCQ Quiz", "Short Answer", "Flashcards"])
 
     with tab_mcq:
         render_empty_state(
-            "PHASE 5 • PENDING",
+            "COMING SOON",
             "No MCQ quiz generated yet",
-            "Select a PDF and topic after Phase 5 is connected to generate grounded MCQs with explanations.",
+            "Multiple-choice questions with answers and explanations will appear here.",
         )
 
     with tab_short:
         render_empty_state(
-            "PHASE 5 • PENDING",
+            "COMING SOON",
             "No short-answer prompts yet",
-            "Short-answer practice prompts and source-backed grading will be enabled in Phase 5.",
+            "Short-answer practice questions and guided feedback will appear here.",
         )
 
     with tab_cards:
         cards = st.session_state.flashcards
         if not cards:
             render_empty_state(
-                "PHASE 5 • PENDING",
+                "COMING SOON",
                 "No flashcards created yet",
                 "Revision flashcards generated from your uploaded PDFs will appear here.",
             )
@@ -505,13 +502,12 @@ def render_practice_view() -> None:
 
 
 def render_progress_view() -> None:
-    """View 5: Learning Progress & Weak-Topic Report (wired to SQLite in Phase 6)."""
+    """View 5: Learning Progress & Weak-Topic Report."""
     render_page_hero(
-        "SQLITE PERSISTENCE IN PHASE 6",
+        "LEARNING ANALYTICS",
         "Progress",
         "Dashboard",
-        "Track real quiz accuracy, review mistakes by topic, and target your weak areas first.",
-        badge="Weak Area: < 60% accuracy with ≥ 2 attempts",
+        "Track your quiz accuracy, review mistakes by topic, and focus on weak areas first.",
         mascot_file="mascot_confident.png",
     )
 
@@ -533,9 +529,8 @@ def render_progress_view() -> None:
     if not results:
         render_empty_state(
             "NO ATTEMPTS RECORDED",
-            "Complete a real quiz to track progress",
-            "Once quizzes are generated and submitted (Phases 5–6), real scores, topic mastery bars, "
-            "and mistake reviews will persist in SQLite and appear here.",
+            "Complete a quiz to track progress",
+            "Your quiz scores, topic mastery bars, and mistake reviews will appear here after you finish a quiz.",
             mascot_file="mascot_confident.png",
         )
         return
@@ -630,11 +625,11 @@ def render_history_view() -> None:
             st.dataframe(
                 [
                     {
-                        "Date": d["uploaded_at"],
-                        "File": d["file_name"],
-                        "Size": d["size_label"],
-                        "SHA-256": d["doc_id"],
-                        "Status": d["status"],
+                        "Date": d.get("uploaded_at", "—"),
+                        "File": d.get("file_name", "—"),
+                        "Pages": d.get("pages") if d.get("pages") is not None else "—",
+                        "Size": d.get("size_label", "—"),
+                        "Status": d.get("status", "—"),
                     }
                     for d in docs
                 ],
@@ -662,7 +657,7 @@ def render_history_view() -> None:
             render_empty_state(
                 "NO QUIZ ATTEMPTS",
                 "No quiz history yet",
-                "Completed quiz attempts and answers will persist in SQLite and show up here.",
+                "Completed quiz attempts and answers will show up here.",
                 mascot_file="mascot_confident.png",
             )
         else:
@@ -725,8 +720,7 @@ def open_ai_assistant_dialog() -> None:
         return
 
     render_phase_note(
-        "Live Gemini RAG answers connect in Phases 3–4 (ChromaDB + gemini-2.5-flash). "
-        "No demo or guessed answers are shown."
+        "Your PDFs are loaded. AI doubt answering with page citations is coming soon."
     )
 
     scope = st.selectbox(
@@ -748,7 +742,7 @@ def open_ai_assistant_dialog() -> None:
 
     st.text_input(
         "Ask a doubt",
-        placeholder="Available once Phase 4 (Gemini RAG) is connected...",
+        placeholder="Ask questions about your PDFs (coming soon)...",
         disabled=True,
         key="fab_question_input",
     )

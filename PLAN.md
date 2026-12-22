@@ -88,12 +88,12 @@ A topic is flagged as a **Weak Area** when:
 
 ---
 
-## Today's Deliverable Checklist (Dec 20, 2026)
+## Milestone Checklist
 
-- [x] Phase 0: `PLAN.md`, `requirements.txt`
-- [x] Phase 1: Modular Streamlit UI (`app.py`, `ui/`, `assets/`) — real data / clean empty states only
-- [ ] Review UI layout locally (`streamlit run app.py`)
-- [ ] Commit Phase 0 + Phase 1 milestone before starting Phase 2 on Dec 22
+- [x] Phase 0 (Dec 20): `PLAN.md`, `requirements.txt`
+- [x] Phase 1 (Dec 20): Modular Streamlit UI (`app.py`, `ui/`, `assets/`) — real data / clean empty states only
+- [x] Phase 2 (Dec 22): `core/config.py`, `core/pdf_processor.py`, `pymupdf>=1.24.0`, real PDF extraction & chunk inspection UI
+- [ ] Phase 3 (Dec 26–29): `all-MiniLM-L6-v2` embeddings & ChromaDB cosine retrieval
 
 ---
 
