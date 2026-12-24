@@ -198,17 +198,61 @@ def render_home_view() -> None:
         render_kpi_card("Weak Areas", str(len(weak_topics)))
 
 
-def render_library_view() -> None:
-    """View 1: Clean student-facing PDF Upload & Library."""
-    render_page_hero(
-        "STUDY LIBRARY",
-        "Upload &",
-        "Library",
-        "Add your PDF textbooks, lecture notes, or slides to start asking questions and revising.",
-        mascot_file="mascot_cheer.png",
-    )
+def ingest_uploaded_files(uploaded_files: list) -> None:
+    """Validate, deduplicate, process, and store real uploaded PDFs in session state."""
+    existing_ids = {d["doc_id"] for d in st.session_state.documents}
+    notices: list[tuple[str, str]] = []
+    added = 0
+    with st.spinner("Reading your PDF(s)..."):
+        for uf in uploaded_files:
+            raw_bytes = uf.getvalue()
+            if not raw_bytes:
+                notices.append(("error", f"Skipped empty file: {uf.name}"))
+                continue
+            candidate_id = compute_file_hash(raw_bytes)[:12]
+            if candidate_id in existing_ids:
+                notices.append(("warning", f"Already in your library: {uf.name}"))
+                continue
+            try:
+                processed = process_pdf(raw_bytes, uf.name)
+            except PDFProcessingError as exc:
+                notices.append(("error", str(exc)))
+                continue
 
-    # Surface any upload validation/status messages from the previous rerun
+            status = "Needs Text" if processed.warning else "Ready"
+            st.session_state.documents.append(
+                {
+                    "doc_id": processed.doc_id,
+                    "file_hash": processed.file_hash,
+                    "file_name": processed.file_name,
+                    "saved_path": processed.saved_path,
+                    "size_label": _format_size(processed.file_size_bytes),
+                    "pages": processed.page_count,
+                    "chunks": len(processed.chunks),
+                    "total_words": processed.total_words,
+                    "max_chunk_tokens": processed.max_chunk_tokens,
+                    "low_text_pages": processed.low_text_pages,
+                    "warning": processed.warning,
+                    "uploaded_at": str(date.today()),
+                    "status": status,
+                }
+            )
+            st.session_state.chunks_by_doc[processed.doc_id] = processed.chunks
+            existing_ids.add(processed.doc_id)
+            added += 1
+            if processed.warning:
+                notices.append(("warning", f"{processed.file_name}: {processed.warning}"))
+
+    if added:
+        label = "PDF" if added == 1 else "PDFs"
+        notices.insert(0, ("success", f"Added {added} {label} to your library."))
+        st.session_state.uploader_nonce = st.session_state.get("uploader_nonce", 0) + 1
+    st.session_state.library_notices = notices
+    st.rerun()
+
+
+def render_library_notices() -> None:
+    """Display and clear queued upload validation/status alerts."""
     for level, msg in st.session_state.get("library_notices", []):
         if level == "success":
             st.success(msg)
@@ -218,6 +262,18 @@ def render_library_view() -> None:
             st.error(msg)
     st.session_state.library_notices = []
 
+
+def render_library_view() -> None:
+    """View 1: Clean student-facing PDF Upload & Library."""
+    render_page_hero(
+        "STUDY LIBRARY",
+        "Upload &",
+        "Library",
+        "Add your PDF textbooks, lecture notes, or slides to start asking questions and revising.",
+        mascot_file="mascot_cheer.png",
+    )
+    render_library_notices()
+
     uploaded_files = st.file_uploader(
         "Drop study PDF(s) here",
         type=["pdf"],
@@ -225,58 +281,8 @@ def render_library_view() -> None:
         key=f"pdf_uploader_{st.session_state.get('uploader_nonce', 0)}",
         help="Upload digital PDF textbooks, notes, or slides (up to 50 MB each).",
     )
-    if uploaded_files:
-        if st.button("Add PDF(s)", type="primary"):
-            existing_ids = {d["doc_id"] for d in st.session_state.documents}
-            notices: list[tuple[str, str]] = []
-            added = 0
-            with st.spinner("Reading your PDF(s)..."):
-                for uf in uploaded_files:
-                    raw_bytes = uf.getvalue()
-                    if not raw_bytes:
-                        notices.append(("error", f"Skipped empty file: {uf.name}"))
-                        continue
-                    candidate_id = compute_file_hash(raw_bytes)[:12]
-                    if candidate_id in existing_ids:
-                        notices.append(("warning", f"Already in your library: {uf.name}"))
-                        continue
-                    try:
-                        processed = process_pdf(raw_bytes, uf.name)
-                    except PDFProcessingError as exc:
-                        notices.append(("error", str(exc)))
-                        continue
-
-                    status = "Needs Text" if processed.warning else "Ready"
-                    st.session_state.documents.append(
-                        {
-                            "doc_id": processed.doc_id,
-                            "file_hash": processed.file_hash,
-                            "file_name": processed.file_name,
-                            "saved_path": processed.saved_path,
-                            "size_label": _format_size(processed.file_size_bytes),
-                            "pages": processed.page_count,
-                            "chunks": len(processed.chunks),
-                            "total_words": processed.total_words,
-                            "max_chunk_tokens": processed.max_chunk_tokens,
-                            "low_text_pages": processed.low_text_pages,
-                            "warning": processed.warning,
-                            "uploaded_at": str(date.today()),
-                            "status": status,
-                        }
-                    )
-                    st.session_state.chunks_by_doc[processed.doc_id] = processed.chunks
-                    existing_ids.add(processed.doc_id)
-                    added += 1
-                    if processed.warning:
-                        notices.append(("warning", f"{processed.file_name}: {processed.warning}"))
-
-            if added:
-                label = "PDF" if added == 1 else "PDFs"
-                notices.insert(0, ("success", f"Added {added} {label} to your library."))
-                # Reset the dropzone cleanly so freshly added files don't stay queued
-                st.session_state.uploader_nonce = st.session_state.get("uploader_nonce", 0) + 1
-            st.session_state.library_notices = notices
-            st.rerun()
+    if uploaded_files and st.button("Add PDF(s)", key="lib_add_pdfs", type="primary"):
+        ingest_uploaded_files(uploaded_files)
 
     st.markdown("### Your Documents")
     docs = st.session_state.documents
@@ -293,18 +299,20 @@ def render_library_view() -> None:
         with st.container(border=True):
             col1, col2, col3, col4 = st.columns([4.4, 1.1, 1.2, 1.5])
             with col1:
-                render_html(f"<strong>{html.escape(doc['file_name'])}</strong>")
-                render_html(render_pill(doc["uploaded_at"], "dark"))
+                render_html(f"<strong>{html.escape(doc.get('file_name', 'Untitled'))}</strong>")
+                render_html(render_pill(doc.get("uploaded_at", "—"), "dark"))
             with col2:
                 st.caption("PAGES")
-                pages_txt = str(doc["pages"]) if doc["pages"] is not None else "—"
+                pages_val = doc.get("pages")
+                pages_txt = str(pages_val) if pages_val is not None else "—"
                 st.markdown(f"**{pages_txt}**")
             with col3:
                 st.caption("SIZE")
-                st.markdown(f"**{doc['size_label']}**")
+                st.markdown(f"**{doc.get('size_label', '—')}**")
             with col4:
-                variant = "lime" if doc["status"] in {"Ready", "Indexed"} else "warn"
-                render_html(render_pill(doc["status"], variant))
+                status_label = doc.get("status", "Pending")
+                variant = "lime" if status_label in {"Ready", "Indexed"} else "warn"
+                render_html(render_pill(status_label, variant))
                 if st.button("Remove", key=f"del_{doc['doc_id']}"):
                     delete_saved_pdf(doc.get("saved_path"))
                     st.session_state.chunks_by_doc.pop(doc["doc_id"], None)
@@ -318,7 +326,7 @@ def render_library_view() -> None:
 
 
 def render_qa_view() -> None:
-    """View 2: Source-backed Q&A."""
+    """View 2: Source-backed Q&A with a dedicated source page citation panel."""
     render_page_hero(
         "SOURCE-BACKED Q&A",
         "Ask",
@@ -328,141 +336,284 @@ def render_qa_view() -> None:
     )
 
     docs = st.session_state.documents
-    if not docs:
-        render_empty_state(
-            "NO PDFs YET",
-            "Upload a PDF before asking questions",
-            "AI StudyMate answers strictly from your uploaded documents and never guesses. "
-            "Add your first study PDF in Upload & Library.",
-            mascot_file="mascot_think.png",
-        )
-        if st.button("Go to Upload & Library →", type="primary"):
-            _go_to("Upload & Library")
-        return
-
-    render_phase_note(
-        "Your PDFs are ready! AI answers with source citations are being enabled next."
-    )
-
     doc_names = ["All uploaded PDFs"] + [d["file_name"] for d in docs]
-    scope = st.selectbox("Search scope", doc_names)
 
-    for msg in st.session_state.chat_history:
-        with st.chat_message(msg["role"]):
-            st.write(msg["content"])
-            if msg["role"] == "assistant" and msg.get("citations"):
-                render_citations(msg["citations"])
+    col_chat, col_sources = st.columns([2.8, 1.3], gap="large")
 
-    st.chat_input(
-        f"Ask a question within {scope} (coming soon)...",
-        disabled=True,
-    )
+    with col_chat:
+        scope = st.selectbox(
+            "Search scope",
+            doc_names,
+            disabled=not docs,
+            key="qa_scope_select",
+        )
+        chats = st.session_state.chat_history
+        if chats:
+            for msg in chats:
+                with st.chat_message(msg["role"]):
+                    st.write(msg["content"])
+                    if msg["role"] == "assistant" and msg.get("citations"):
+                        render_citations(msg["citations"])
+        else:
+            render_empty_state(
+                "READY FOR QUESTIONS" if docs else "NO PDFs YET",
+                "Ask a question from your PDF" if docs else "Upload a PDF to start asking",
+                (
+                    "Answers come strictly from your uploaded PDFs — if it isn't in the document, "
+                    "StudyMate will tell you clearly."
+                    if docs
+                    else "Add a PDF using the sidebar uploader or Upload & Library to enable grounded Q&A."
+                ),
+                mascot_file="mascot_think.png",
+            )
+
+        if docs:
+            st.chat_input(
+                f"Ask a question within {scope} (coming soon)...",
+                disabled=True,
+                key="qa_chat_input",
+            )
+        else:
+            st.chat_input(
+                "Upload a PDF first to ask questions...",
+                disabled=True,
+                key="qa_chat_input_empty",
+            )
+
+    with col_sources:
+        with st.container(border=True):
+            render_html(
+                '<div class="sm-bento-kicker sm-bento-kicker-lime" style="margin-bottom:0.4rem;">'
+                "SOURCE CITATIONS</div>"
+            )
+            st.markdown("**Cited File & Page Number(s)**")
+            last_citations: list[dict] = []
+            for msg in reversed(st.session_state.chat_history):
+                if msg.get("role") == "assistant" and msg.get("citations"):
+                    last_citations = msg["citations"]
+                    break
+            if last_citations:
+                render_citations(last_citations)
+            else:
+                st.caption(
+                    "Each answer's exact supporting file name and PDF page number(s) "
+                    "will appear in this panel."
+                )
+            st.divider()
+            if docs:
+                st.caption(f"ACTIVE PDFs ({len(docs)})")
+                for d in docs[:5]:
+                    render_html(
+                        f"<div style='font-size:0.82rem;color:#F2FDE0;margin-bottom:0.25rem;overflow-wrap:anywhere;'>"
+                        f"• {html.escape(d.get('file_name', 'Untitled'))} "
+                        f"<span style='color:#9BA398;'>({d.get('pages', '—')}p)</span></div>"
+                    )
+            else:
+                st.caption("No PDFs uploaded yet.")
 
 
 def render_learn_view() -> None:
-    """View 3: Explanations, Topic Summaries & Revision Notes."""
+    """View 3: Explanations, Topic Summaries & Revision Notes with Generate button."""
     render_page_hero(
         "STUDY GUIDES",
         "Learn",
         "Faster",
-        "Simple-language concept explanations, topic-wise summaries, and quick revision notes.",
+        "Generate topic-wise summaries, simple explanations, and quick revision notes from your PDFs.",
         mascot_file="mascot_think.png",
     )
 
     docs = st.session_state.documents
-    if not docs:
-        render_empty_state(
-            "NOTHING TO SUMMARIZE YET",
-            "Upload a PDF to unlock summaries & notes",
-            "Add a study PDF first to generate simple explanations, topic summaries, and quick revision notes.",
-            mascot_file="mascot_think.png",
-        )
-        if st.button("Go to Upload & Library →", type="primary"):
-            _go_to("Upload & Library")
-        return
-
-    render_phase_note(
-        "AI summaries, explanations, and revision notes are coming soon for your uploaded PDFs."
-    )
-
-    col_doc, col_level = st.columns([3, 1.5])
+    col_doc, col_mode, col_btn = st.columns([2.6, 1.5, 1.3], gap="medium")
     with col_doc:
-        selected_doc = st.selectbox("Select document", [d["file_name"] for d in docs])
-    with col_level:
-        level = st.selectbox("Explanation level", ["School (Simple)", "College (Detailed)"])
+        selected_doc = st.selectbox(
+            "Select PDF",
+            [d["file_name"] for d in docs] if docs else ["No PDF uploaded yet"],
+            disabled=not docs,
+            key="summary_doc_select",
+        )
+    with col_mode:
+        summary_mode = st.selectbox(
+            "Study guide type",
+            ["Topic-Wise Summary", "Quick Revision Notes", "Simple Explanation"],
+            key="summary_mode_select",
+        )
+    with col_btn:
+        render_html("<div class='sm-btn-align-spacer'></div>")
+        gen_summary_clicked = st.button(
+            "Generate Summary",
+            key="btn_generate_summary",
+            type="primary",
+            disabled=not docs,
+            width="stretch",
+        )
 
-    tab_explain, tab_summary, tab_notes = st.tabs(
-        ["Simple Explanation", "Topic-Wise Summary", "Quick Revision Notes"]
+    if gen_summary_clicked and docs:
+        st.session_state.summary_notice = (
+            f"Summary generation for '{selected_doc}' ({summary_mode}) will activate once AI generation is connected."
+        )
+
+    if st.session_state.get("summary_notice"):
+        st.info(st.session_state.summary_notice)
+        st.session_state.summary_notice = ""
+
+    tab_summary, tab_notes, tab_explain = st.tabs(
+        ["Topic-Wise Summary", "Quick Revision Notes", "Simple Explanation"]
     )
-    with tab_explain:
-        render_empty_state(
-            "COMING SOON",
-            f"Ready for {selected_doc}",
-            f"Easy-to-follow explanations ({level}) based directly on your PDF will appear here.",
-        )
     with tab_summary:
-        render_empty_state(
-            "COMING SOON",
-            "No summary generated yet",
-            "Topic-wise summaries covering your uploaded PDF will appear here.",
-        )
+        with st.container(border=True):
+            render_html(
+                '<div class="sm-bento-kicker sm-bento-kicker-lime" style="margin-bottom:0.35rem;">'
+                "SUMMARY OUTPUT</div>"
+            )
+            if not docs:
+                render_empty_state(
+                    "NO PDF SELECTED",
+                    "Upload a PDF to generate a summary",
+                    "Use the sidebar uploader or Upload & Library, then click Generate Summary.",
+                    mascot_file="mascot_think.png",
+                )
+            else:
+                render_empty_state(
+                    "READY TO SUMMARIZE",
+                    f"Ready for {selected_doc}",
+                    "Generated topic-wise summaries covering your full PDF will display in this area.",
+                )
     with tab_notes:
-        render_empty_state(
-            "COMING SOON",
-            "No revision notes generated yet",
-            "Concise bullet-point revision notes from your PDF will appear here.",
-        )
+        with st.container(border=True):
+            render_html(
+                '<div class="sm-bento-kicker sm-bento-kicker-lime" style="margin-bottom:0.35rem;">'
+                "REVISION NOTES</div>"
+            )
+            render_empty_state(
+                "NO NOTES YET",
+                "No revision notes generated yet",
+                "Concise bullet-point revision notes from your PDF will appear here.",
+            )
+    with tab_explain:
+        with st.container(border=True):
+            render_html(
+                '<div class="sm-bento-kicker sm-bento-kicker-lime" style="margin-bottom:0.35rem;">'
+                "CONCEPT EXPLANATION</div>"
+            )
+            render_empty_state(
+                "NO EXPLANATION YET",
+                "No explanation generated yet",
+                "Easy-to-follow explanations based directly on your PDF will appear here.",
+            )
 
 
 def render_practice_view() -> None:
-    """View 4: Quizzes & Flashcards."""
+    """View 4: Quizzes & Flashcards with Generate, Submit, and Score display layout."""
     render_page_hero(
         "ACTIVE RECALL",
         "Practice",
         "Smarter",
-        "Practice with MCQs, short-answer prompts, and flip-style revision flashcards.",
+        "Generate MCQs, answer short questions, flip flashcards, and check your quiz score.",
         mascot_file="mascot_cheer.png",
     )
 
     docs = st.session_state.documents
-    if not docs:
-        render_empty_state(
-            "NO QUIZZES OR CARDS YET",
-            "Upload a PDF to generate practice sets",
-            "MCQs, short-answer questions, and flashcards are created directly from your own study PDFs.",
-            mascot_file="mascot_cheer.png",
-        )
-        if st.button("Go to Upload & Library →", type="primary"):
-            _go_to("Upload & Library")
-        return
+    results = st.session_state.quiz_results
+    total_q, correct_q, acc_label, _stats, _weak = _compute_progress_summary(results)
 
-    render_phase_note(
-        "Quiz and flashcard generation from your uploaded PDFs is coming soon."
-    )
-
+    # Top quiz controls + visible Score Display area
     tab_mcq, tab_short, tab_cards = st.tabs(["MCQ Quiz", "Short Answer", "Flashcards"])
 
     with tab_mcq:
-        render_empty_state(
-            "COMING SOON",
-            "No MCQ quiz generated yet",
-            "Multiple-choice questions with answers and explanations will appear here.",
-        )
+        c_doc, c_cnt, c_btn = st.columns([2.6, 1.1, 1.4], gap="medium")
+        with c_doc:
+            quiz_doc = st.selectbox(
+                "Select PDF for quiz",
+                [d["file_name"] for d in docs] if docs else ["No PDF uploaded yet"],
+                disabled=not docs,
+                key="quiz_doc_select",
+            )
+        with c_cnt:
+            quiz_count = st.selectbox(
+                "Questions",
+                [5, 10, 15],
+                key="quiz_count_select",
+            )
+        with c_btn:
+            render_html("<div class='sm-btn-align-spacer'></div>")
+            gen_quiz_clicked = st.button(
+                "Generate Quiz",
+                key="btn_generate_quiz",
+                type="primary",
+                disabled=not docs,
+                width="stretch",
+            )
+
+        if gen_quiz_clicked and docs:
+            st.session_state.quiz_notice = (
+                f"Quiz generation ({quiz_count} MCQs from '{quiz_doc}') will activate once AI generation is connected."
+            )
+
+        if st.session_state.get("quiz_notice"):
+            st.info(st.session_state.quiz_notice)
+            st.session_state.quiz_notice = ""
+
+        # Dedicated Questions area + Submit button + Score display panel
+        col_q, col_score = st.columns([2.8, 1.3], gap="large")
+        with col_q:
+            with st.container(border=True):
+                render_html(
+                    '<div class="sm-bento-kicker sm-bento-kicker-lime" style="margin-bottom:0.35rem;">'
+                    "QUIZ QUESTIONS</div>"
+                )
+                if not docs:
+                    render_empty_state(
+                        "NO PDF SELECTED",
+                        "Upload a PDF to generate a quiz",
+                        "MCQs are generated directly from your uploaded study PDFs.",
+                        mascot_file="mascot_cheer.png",
+                    )
+                else:
+                    render_empty_state(
+                        "READY TO GENERATE",
+                        "No quiz questions generated yet",
+                        "Click Generate Quiz above once AI generation is connected to display your MCQs here.",
+                    )
+                st.button(
+                    "Submit Quiz",
+                    key="btn_submit_quiz",
+                    type="primary",
+                    disabled=True,
+                    width="stretch",
+                )
+
+        with col_score:
+            render_kpi_card("Quiz Score", f"{correct_q} / {total_q}" if total_q else "— / —", highlight=True)
+            render_kpi_card("Accuracy", acc_label)
+            with st.container(border=True):
+                render_html(
+                    '<div class="sm-bento-kicker" style="margin-bottom:0.25rem;">RESULT SUMMARY</div>'
+                )
+                if total_q:
+                    st.caption(f"Recorded answers across your attempts: {total_q}.")
+                else:
+                    st.caption("Your score, correct answers, and explanations appear here after submitting.")
 
     with tab_short:
-        render_empty_state(
-            "COMING SOON",
-            "No short-answer prompts yet",
-            "Short-answer practice questions and guided feedback will appear here.",
-        )
+        with st.container(border=True):
+            render_html(
+                '<div class="sm-bento-kicker sm-bento-kicker-lime" style="margin-bottom:0.35rem;">'
+                "SHORT ANSWER</div>"
+            )
+            render_empty_state(
+                "NO PROMPTS YET",
+                "No short-answer questions yet",
+                "Short-answer practice prompts and guided feedback from your PDF will appear here.",
+            )
 
     with tab_cards:
         cards = st.session_state.flashcards
         if not cards:
             render_empty_state(
-                "COMING SOON",
+                "NO FLASHCARDS YET",
                 "No flashcards created yet",
                 "Revision flashcards generated from your uploaded PDFs will appear here.",
+                mascot_file="mascot_cheer.png",
             )
             return
 
@@ -627,7 +778,7 @@ def render_history_view() -> None:
                     {
                         "Date": d.get("uploaded_at", "—"),
                         "File": d.get("file_name", "—"),
-                        "Pages": d.get("pages") if d.get("pages") is not None else "—",
+                        "Pages": str(d["pages"]) if d.get("pages") is not None else "—",
                         "Size": d.get("size_label", "—"),
                         "Status": d.get("status", "—"),
                     }

@@ -1,11 +1,15 @@
+import html
+
 import streamlit as st
 
-from ui.styles import inject_styles, render_html
+from ui.styles import inject_styles, render_html, render_pill
 from ui.views import (
+    ingest_uploaded_files,
     open_ai_assistant_dialog,
     render_history_view,
     render_home_view,
     render_learn_view,
+    render_library_notices,
     render_library_view,
     render_practice_view,
     render_progress_view,
@@ -88,13 +92,59 @@ def main() -> None:
             st.session_state.nav_page = selected
             st.rerun()
 
+        sb_files = st.file_uploader(
+            "Upload PDF",
+            type=["pdf"],
+            accept_multiple_files=True,
+            key=f"sb_pdf_uploader_{st.session_state.get('uploader_nonce', 0)}",
+            help="Upload digital study PDFs (up to 50 MB each).",
+        )
+        if st.button(
+            "Process PDF(s)",
+            key="sb_process_pdf",
+            type="primary",
+            disabled=not sb_files,
+            width="stretch",
+        ):
+            ingest_uploaded_files(sb_files)
+
+        # Show upload alerts inside sidebar when user is on another page
+        if st.session_state.nav_page != "Upload & Library" and st.session_state.library_notices:
+            render_library_notices()
+
+        # Uploaded file name status indicator
+        docs = st.session_state.documents
+        if docs:
+            status_rows = "".join(
+                f"<div style='display:flex;justify-content:space-between;align-items:center;"
+                f"gap:0.4rem;margin-top:0.3rem;font-size:0.78rem;color:#F2FDE0;'>"
+                f"<span style='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' "
+                f"title='{html.escape(d.get('file_name', 'Untitled'))}'>{html.escape(d.get('file_name', 'Untitled'))}</span>"
+                f"{render_pill(d.get('status', 'Ready'), 'lime' if d.get('status') == 'Ready' else 'warn')}"
+                f"</div>"
+                for d in docs[-3:]
+            )
+            extra = (
+                f"<div style='font-size:0.73rem;color:#9BA398;margin-top:0.25rem;'>"
+                f"+ {len(docs) - 3} more in Library</div>"
+                if len(docs) > 3
+                else ""
+            )
+            files_html = f"<div style='margin-top:0.35rem;'>{status_rows}{extra}</div>"
+        else:
+            files_html = (
+                "<div style='font-size:0.78rem;color:#9BA398;margin-top:0.25rem;'>"
+                "No PDF uploaded yet</div>"
+            )
+
         render_html(
             f"""
             <div class="sm-side-status">
                 <div class="sm-side-line">
                     <strong>LLM:</strong> Gemini<br/>
-                    <strong>PDFs Uploaded:</strong> {len(st.session_state.documents)}
+                    <strong>PDFs Uploaded:</strong> {len(docs)}
                 </div>
+                {files_html}
             </div>
             """
         )

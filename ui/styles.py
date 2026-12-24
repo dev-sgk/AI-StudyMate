@@ -566,8 +566,8 @@ div.stFormSubmitButton > button {
     color: var(--ink-light) !important;
     transition: all 0.16s ease !important;
 }
-div.stButton > button:hover,
-div.stFormSubmitButton > button:hover {
+div.stButton > button:not(:disabled):hover,
+div.stFormSubmitButton > button:not(:disabled):hover {
     border-color: var(--lime) !important;
     color: var(--lime) !important;
     background: #1B220F !important;
@@ -578,10 +578,27 @@ div.stFormSubmitButton > button[kind="primary"] {
     color: var(--ink-dark) !important;
     border-color: var(--lime) !important;
 }
-div.stButton > button[kind="primary"]:hover,
-div.stFormSubmitButton > button[kind="primary"]:hover {
+div.stButton > button[kind="primary"]:not(:disabled):hover,
+div.stFormSubmitButton > button[kind="primary"]:not(:disabled):hover {
     background: #D4FF66 !important;
     color: var(--ink-dark) !important;
+}
+div.stButton > button:disabled,
+div.stButton > button[kind="primary"]:disabled,
+div.stButton > button:disabled:hover,
+div.stButton > button[kind="primary"]:disabled:hover,
+div.stFormSubmitButton > button:disabled,
+div.stFormSubmitButton > button[kind="primary"]:disabled {
+    opacity: 0.45 !important;
+    background: #232A18 !important;
+    color: #9FB082 !important;
+    border-color: #384426 !important;
+    cursor: not-allowed !important;
+}
+
+/* Desktop-only spacer to align primary action buttons beside labelled selectboxes */
+.sm-btn-align-spacer {
+    height: 1.72rem;
 }
 
 /* Bordered containers -> obsidian bento cards */
@@ -598,6 +615,16 @@ section[data-testid="stFileUploaderDropzone"] {
     border: 1.5px dashed rgba(196, 255, 48, 0.45) !important;
     border-radius: 20px !important;
     padding: 1.4rem !important;
+}
+section[data-testid="stSidebar"] section[data-testid="stFileUploaderDropzone"] {
+    border-radius: 14px !important;
+    padding: 0.65rem 0.7rem !important;
+}
+section[data-testid="stSidebar"] .sm-side-status .sm-pill {
+    font-size: 0.62rem !important;
+    padding: 0.14rem 0.48rem !important;
+    margin: 0 !important;
+    flex-shrink: 0;
 }
 
 /* Tabs */
@@ -683,6 +710,9 @@ div[data-baseweb="tab-list"] button {
     }
     .sm-bento-wide {
         padding: 1.5rem 1.4rem;
+    }
+    .sm-btn-align-spacer {
+        display: none;
     }
     .sm-mascot-wrap img {
         max-height: 205px !important;
